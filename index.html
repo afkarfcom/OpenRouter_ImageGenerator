@@ -205,7 +205,7 @@ textarea:focus,input:focus,select:focus{border-color:var(--accent)}
         <div class="drop" id="drop" tabindex="0" role="button" aria-label="Tambah gambar referensi">
           <span id="dropHint">Tarik gambar ke sini, tempel, atau klik untuk memilih (maks. 4)</span>
         </div>
-        <input type="file" id="file" accept="image/*" multiple hidden>
+        <input type="file" id="file" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" tabindex="-1" aria-hidden="true">
       </div>
 
       <div class="go">
@@ -599,18 +599,20 @@ document.addEventListener('keydown',e=>{
 
 /* ---------- gambar referensi ---------- */
 let refs=[];
-function fileToRef(file){
-  return new Promise((res,rej)=>{
-    const url=URL.createObjectURL(file);const img=new Image();
-    img.onload=()=>{
-      const max=1536,s=Math.min(1,max/Math.max(img.width,img.height));
-      const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
-      const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
-      URL.revokeObjectURL(url);res(c.toDataURL('image/jpeg',0.9));
-    };
-    img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('Gambar tidak bisa dibaca'))};
-    img.src=url;
-  });
+async function fileToRef(file){
+  let src,w,h;
+  try{
+    const bmp=await createImageBitmap(file);src=bmp;w=bmp.width;h=bmp.height;
+  }catch{
+    const dataUrl=await new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result);f.onerror=()=>rej(new Error('Gambar tidak bisa dibaca'));f.readAsDataURL(file)});
+    const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('Format gambar ini tidak didukung browser. Coba JPG atau PNG.'));i.src=dataUrl});
+    src=img;w=img.width;h=img.height;
+  }
+  const max=1536,sc=Math.min(1,max/Math.max(w,h));
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*sc));c.height=Math.max(1,Math.round(h*sc));
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(src,0,0,c.width,c.height);
+  if(src.close)src.close();
+  return c.toDataURL('image/jpeg',0.9);
 }
 async function addRefs(files){
   for(const f of files){
