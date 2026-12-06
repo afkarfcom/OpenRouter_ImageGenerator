@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Citra</title>
+<!-- Favicon dari internet: Twemoji (palet warna) oleh Twitter, lisensi CC-BY 4.0, via jsDelivr. Ada ikon cadangan di script bila gagal dimuat. -->
+<link rel="icon" id="favicon" type="image/png" href="https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f3a8.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Instrument+Serif&display=swap" rel="stylesheet">
@@ -371,6 +373,14 @@ textarea:focus,input:focus,select:focus{border-color:var(--accent)}
 <script>
 (()=>{
 'use strict';
+/* Favicon: pakai ikon dari internet, ganti ke ikon cadangan bila gagal dimuat */
+(()=>{
+  const L=document.getElementById('favicon');if(!L)return;
+  const svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='#1f4d47'/><path d='M32 12l6 14 14 6-14 6-6 14-6-14-14-6 14-6z' fill='#fff'/></svg>";
+  const t=new Image();
+  t.onerror=()=>{const n=document.createElement('link');n.rel='icon';n.id='favicon';n.type='image/svg+xml';n.href='data:image/svg+xml,'+encodeURIComponent(svg);L.replaceWith(n)};
+  t.src=L.href;
+})();
 const API='https://openrouter.ai/api/v1';
 const $=(s,r=document)=>r.querySelector(s);
 const $$=(s,r=document)=>[...r.querySelectorAll(s)];
