@@ -450,9 +450,9 @@ const FALLBACK=[
   {id:'black-forest-labs/flux.2-pro',name:'Black Forest Labs: FLUX.2 Pro',out:['image'],inp:['text','image']},
   {id:'black-forest-labs/flux.2-flex',name:'Black Forest Labs: FLUX.2 Flex',out:['image'],inp:['text','image']}
 ];
-let catalog=store.get('models2',null)?.list||FALLBACK;
+let catalog=store.get('models3',null)?.list||FALLBACK;
 const modelOf=id=>{const m=catalog.find(x=>x.id===id)||{id,name:id,out:['image','text'],inp:['text','image']};const a=prefs.apiMap&&prefs.apiMap[id];return a?{...m,api:a}:m};
-const refLimit=m=>/mai-image/i.test(m.id)?1:4;
+const refLimit=m=>Math.min(4,typeof m.refMax==='number'&&m.refMax>0?m.refMax:(/mai-image-2\.5/i.test(m.id)?1:4));
 const shortName=m=>{const n=m.name||m.id;const i=n.indexOf(': ');return i>0?n.slice(i+2):n};
 
 /* ---------- util ---------- */
@@ -712,7 +712,7 @@ $('#mAdd').onclick=()=>{
 $('#modelModal').addEventListener('click',e=>{if(e.target.id==='modelModal'||e.target.closest('[data-act="mclose"]'))$('#modelModal').hidden=true});
 
 async function loadModels(force){
-  const cached=store.get('models2',null);
+  const cached=store.get('models3',null);
   if(!force&&cached&&Date.now()-cached.ts<864e5){catalog=cached.list;return}
   try{
     const k=Key.get();const h=k?{Authorization:'Bearer '+k}:{};
@@ -723,12 +723,14 @@ async function loadModels(force){
     chats.filter(m=>(m.architecture?.output_modalities||[]).includes('image')).forEach(m=>map.set(m.id,{
       id:m.id,name:m.name||m.id,out:m.architecture.output_modalities,inp:m.architecture.input_modalities||['text'],pricing:m.pricing,api:'chat'
     }));
+    const normMods=a=>Array.isArray(a)?a.map(x=>typeof x==='string'?x:x&&x.type).filter(Boolean):null;
+    const findRefMax=o=>{if(!o||typeof o!=='object')return null;if(o.references&&typeof o.references==='object'&&typeof o.references.max==='number')return o.references.max;for(const k in o){const r=findRefMax(o[k]);if(r!=null)return r}return null};
     imgs.forEach(m=>{
       const old=map.get(m.id);
-      map.set(m.id,{id:m.id,name:m.name||old?.name||m.id,out:old?.out||['image'],inp:m.input_modalities||old?.inp||['text'],pricing:old?.pricing,api:'images',epUrl:m.endpoints,params:Array.isArray(m.supported_parameters)?m.supported_parameters:(m.supported_parameters&&typeof m.supported_parameters==='object'?Object.keys(m.supported_parameters):undefined)});
+      map.set(m.id,{id:m.id,name:m.name||old?.name||m.id,out:old?.out||['image'],inp:normMods(m.architecture?.input_modalities)||normMods(m.input_modalities)||old?.inp||['text'],refMax:findRefMax(m.input_modalities)??findRefMax(m),pricing:old?.pricing,api:'images',epUrl:m.endpoints,params:Array.isArray(m.supported_parameters)?m.supported_parameters:(m.supported_parameters&&typeof m.supported_parameters==='object'?Object.keys(m.supported_parameters):undefined)});
     });
     const list=[...map.values()].sort((a,b)=>a.name.localeCompare(b.name));
-    if(list.length){catalog=list;store.set('models2',{ts:Date.now(),list});if(force)toast(`${list.length} model gambar dimuat.`);ensureRates(force)}
+    if(list.length){catalog=list;store.set('models3',{ts:Date.now(),list});if(force)toast(`${list.length} model gambar dimuat.`);ensureRates(force)}
     else if(force)toast('Daftar model kosong. Memakai daftar bawaan.')
   }catch(e){if(force)toast('Gagal memuat daftar model. Memakai daftar bawaan.')}
   renderModelChips();
