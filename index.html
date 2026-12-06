@@ -102,7 +102,8 @@ textarea:focus,input:focus,select:focus{border-color:var(--accent)}
 .est{font-size:13.5px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg)}
 .est b{font-weight:600}
 .est small{display:block;text-align:left;margin-top:2px}
-.mchip .pp{font-size:12px;color:var(--muted);white-space:nowrap}
+.mchip button.pp{width:auto;height:auto;padding:2px 5px;font-size:12px;color:var(--muted);white-space:nowrap;text-decoration:underline dotted;text-underline-offset:3px;border-radius:6px}
+.mchip button.pp:hover{color:var(--ink)}
 .note{font-size:12.5px;color:var(--muted)}
 .banner{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:12px;background:var(--surface);margin-bottom:20px}
 .out-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:14px}
@@ -387,7 +388,7 @@ const Key={
   set(k,remember){this.clear();try{(remember?localStorage:sessionStorage).setItem('citra.key',k)}catch{}},
   clear(){try{localStorage.removeItem('citra.key');sessionStorage.removeItem('citra.key')}catch{}}
 };
-const defaults={models:['google/gemini-2.5-flash-image'],aspect:'1:1',size:'',n:1,styles:[],enhancer:'google/gemini-2.5-flash',remember:true,neg:'',quality:'',format:'',apiMap:{},confirmOver:0.5};
+const defaults={models:['google/gemini-2.5-flash-image'],aspect:'1:1',size:'',n:1,styles:[],enhancer:'google/gemini-2.5-flash',remember:true,neg:'',quality:'',format:'',apiMap:{},confirmOver:0.5,manual:{}};
 const prefs=Object.assign({},defaults,store.get('prefs',{}));
 const savePrefs=()=>store.set('prefs',prefs);
 
@@ -524,10 +525,12 @@ async function ensureRates(force){
   }
 }
 function perImage(m){
+  const key=`${m.id}|${prefs.size||''}|${prefs.quality||''}`;
+  const mv=prefs.manual&&prefs.manual[key];
+  if(typeof mv==='number')return {lo:mv,hi:mv,src:'manual'};
   const hist=gallery.filter(r=>r.model===m.id&&typeof r.cost==='number');
   const same=hist.filter(r=>(r.size||'')===(prefs.size||'')&&(r.quality||'')===(prefs.quality||''));
-  const pool=(same.length?same:hist).slice(0,5);
-  if(pool.length){const c=pool.map(r=>r.cost);return {lo:Math.min(...c),hi:Math.max(...c),src:'riwayat'}}
+  if(same.length){const c=same.slice(0,5).map(r=>r.cost);return {lo:Math.min(...c),hi:Math.max(...c),src:'riwayat'}}
   const rt=rates[m.id];
   if(rt&&rt.eps){
     const mp={'512':.25,'768':.6,'1K':1,'1.5K':2.25,'2K':4,'4K':16}[prefs.size||'1K']||1,vals=[];
@@ -540,9 +543,15 @@ function perImage(m){
     });
     if(vals.length)return {lo:Math.min(...vals),hi:Math.max(...vals),src:'harga'};
   }
+  if(hist.length){const c=hist.slice(0,5).map(r=>r.cost);return {lo:Math.min(...c),hi:Math.max(...c),src:'riwayat-lain'}}
   const pi=parseFloat(m.pricing?.image);
   if(m.api!=='images'&&pi>0)return {lo:pi,hi:pi,src:'harga'};
   return null;
+}
+function tokLabel(m){
+  const rt=rates[m.id];let t=null;
+  if(rt&&rt.eps)rt.eps.forEach(ent=>ent.forEach(x=>{if(x.u==='token'&&typeof x.c==='number'&&!/input/.test(x.b)&&(t==null||x.c<t))t=x.c}));
+  return t!=null?`token $${+(t*1e6).toFixed(2)}/jt · atur harga`:'atur harga';
 }
 function estimate(){
   let lo=0,hi=0;const unknown=[],srcs=new Set();
@@ -554,9 +563,10 @@ function estimate(){
 }
 function renderModelChips(noFetch){
   const box=$('#modelChips');
+  if(typeof refs!=='undefined'){const {cap,who}=refCap();if(refs.length>cap){refs=refs.slice(0,cap);renderRefs();toast(`${shortName(who)} hanya menerima ${cap} gambar referensi. Sisanya dibuang.`)}else renderRefs()}
   box.innerHTML=prefs.models.map(id=>{
     const m=modelOf(id),p=perImage(m);
-    return `<div class="mchip"><b title="${esc(m.id)}">${esc(shortName(m))}</b><span class="pp">${p?'≈ '+fmtRange(p.lo,p.hi)+'/gambar':'harga belum diketahui'}</span><button type="button" data-rm="${esc(id)}" aria-label="Hapus ${esc(shortName(m))}">&times;</button></div>`;
+    return `<div class="mchip"><b title="${esc(m.id)}">${esc(shortName(m))}</b><button type="button" class="pp" data-setprice="${esc(id)}" title="Klik untuk mengatur harga sendiri">${p?(p.src==='manual'?'':'≈ ')+fmtRange(p.lo,p.hi)+'/gambar':tokLabel(m)}</button><button type="button" data-rm="${esc(id)}" aria-label="Hapus ${esc(shortName(m))}">&times;</button></div>`;
   }).join('')||'<div class="note">Belum ada model dipilih.</div>';
   updateGo();
   if(!noFetch)ensureRates();
@@ -568,12 +578,14 @@ function updateGo(){
   if(!prefs.models.length){box.hidden=true;return}
   box.hidden=false;
   let main,sub;
-  if(!e.known){main='Biaya belum diketahui';sub='Biaya aktual dicatat setelah gambar pertama selesai, lalu dipakai untuk perkiraan berikutnya.'}
+  if(!e.known){main='Biaya belum diketahui';sub='Model ini ditagih per token, jadi harga per gambar bergantung pada kualitas dan resolusi. Cek harganya di halaman model openrouter.ai, lalu klik harga di kartu model untuk mengaturnya. Tanpa itu, biaya asli dicatat setelah gambar pertama selesai.'}
   else{
     main=`Perkiraan biaya <b>${e.unknown.length?'≥ ':'≈ '}${fmtRange(e.lo,e.hi)}</b>`;
     const parts=[];
     if(e.unknown.length)parts.push(`belum termasuk ${e.unknown.join(', ')} (harga belum diketahui)`);
-    parts.push(e.srcs.has('riwayat')&&e.srcs.size===1?'berdasarkan biaya gambar sebelumnya':e.srcs.has('riwayat')?'berdasarkan riwayat dan harga OpenRouter':'berdasarkan harga OpenRouter, tagihan akhir bisa berbeda');
+    const lab={manual:'harga yang Anda atur',riwayat:'biaya gambar sebelumnya dengan pengaturan sama',harga:'daftar harga OpenRouter','riwayat-lain':'biaya pada resolusi atau kualitas lain, bisa berbeda'};
+    parts.push('berdasarkan '+[...e.srcs].map(k=>lab[k]).join(' dan '));
+    if(!prefs.size)parts.push('resolusi Otomatis, pilih 1K/2K/4K agar lebih pasti');
     sub=parts.join('. ');
   }
   box.innerHTML=`${main}<small>${esc(sub)}</small>`;
@@ -589,7 +601,22 @@ $('#size').onchange=e=>{prefs.size=e.target.value;savePrefs();renderModelChips(t
 $('#quality').onchange=e=>{prefs.quality=e.target.value;savePrefs();renderModelChips(true)};
 $('#format').onchange=e=>{prefs.format=e.target.value;savePrefs()};
 $('#neg').oninput=e=>{prefs.neg=e.target.value;savePrefs()};
-$('#modelChips').onclick=e=>{const b=e.target.closest('[data-rm]');if(!b)return;prefs.models=prefs.models.filter(x=>x!==b.dataset.rm);savePrefs();renderModelChips()};
+$('#modelChips').onclick=e=>{
+  const sp=e.target.closest('[data-setprice]');
+  if(sp){
+    const m=modelOf(sp.dataset.setprice),key=`${m.id}|${prefs.size||''}|${prefs.quality||''}`;
+    const cur=prefs.manual&&prefs.manual[key];
+    const v=prompt(`Harga per gambar untuk ${shortName(m)}\nResolusi: ${prefs.size||'Otomatis'}, kualitas: ${prefs.quality||'Otomatis'}\n\nIsi dalam dolar AS, misalnya 0.04. Kosongkan untuk memakai perkiraan otomatis.`,cur!=null?String(cur):'');
+    if(v===null)return;
+    prefs.manual=prefs.manual||{};
+    const t=v.trim().replace(',','.');
+    if(t==='')delete prefs.manual[key];
+    else{const n=parseFloat(t);if(!isFinite(n)||n<0){toast('Isi angka dolar, misalnya 0.04');return}prefs.manual[key]=n}
+    savePrefs();renderModelChips(true);return;
+  }
+  const b=e.target.closest('[data-rm]');if(!b)return;
+  prefs.models=prefs.models.filter(x=>x!==b.dataset.rm);savePrefs();renderModelChips();
+};
 $('#seedBtn').onclick=()=>{$('#seed').value=Math.floor(Math.random()*4294967295)};
 $('#prompt').addEventListener('input',()=>{$('#pCount').textContent=$('#prompt').value.length+' karakter';store.set('draft',$('#prompt').value)});
 $('#randomBtn').onclick=()=>{const p=IDEAS[Math.floor(Math.random()*IDEAS.length)];$('#prompt').value=p;$('#prompt').dispatchEvent(new Event('input'))};
@@ -599,6 +626,7 @@ document.addEventListener('keydown',e=>{
 
 /* ---------- gambar referensi ---------- */
 let refs=[];
+function refCap(){let cap=4,who=null;prefs.models.forEach(id=>{const m=modelOf(id),l=refLimit(m);if(l<cap){cap=l;who=m}});return {cap,who}}
 async function fileToRef(file){
   let src,w,h;
   try{
@@ -617,20 +645,20 @@ async function fileToRef(file){
 async function addRefs(files){
   for(const f of files){
     if(!f.type.startsWith('image/'))continue;
-    if(refs.length>=4){toast('Maksimal 4 gambar referensi.');break}
+    {const {cap,who}=refCap();if(refs.length>=cap){toast(who?`${shortName(who)} hanya menerima ${cap} gambar referensi.`:'Maksimal 4 gambar referensi.');break}}
     try{refs.push(await fileToRef(f))}catch(e){toast(e.message)}
   }
   renderRefs();
 }
 async function addRefFromUrl(u){
-  if(refs.length>=4){toast('Maksimal 4 gambar referensi.');return}
+  {const {cap,who}=refCap();if(refs.length>=cap){toast(who?`${shortName(who)} hanya menerima ${cap} gambar referensi.`:'Maksimal 4 gambar referensi.');return}}
   try{refs.push(await fileToRef(dataUrlToBlob(u)))}catch{toast('Gambar tidak bisa dipakai sebagai referensi.');return}
   renderRefs();
 }
 function renderRefs(){
   const d=$('#drop');
   d.innerHTML=refs.map((r,i)=>`<div class="thumb-ref"><img src="${r}" alt="Referensi ${i+1}"><button type="button" data-rmref="${i}" aria-label="Hapus referensi ${i+1}">&times;</button></div>`).join('')+
-    `<span>${refs.length?'Tambah lagi':'Tarik gambar ke sini, tempel, atau klik untuk memilih (maks. 4)'}</span>`;
+    `<span>${refs.length>=refCap().cap?'Batas referensi tercapai':refs.length?'Tambah lagi':`Tarik gambar ke sini, tempel, atau klik untuk memilih (maks. ${refCap().cap})`}</span>`;
 }
 $('#drop').onclick=e=>{const b=e.target.closest('[data-rmref]');if(b){refs.splice(+b.dataset.rmref,1);renderRefs();return}$('#file').click()};
 $('#drop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#file').click()}};
