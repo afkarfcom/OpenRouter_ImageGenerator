@@ -799,6 +799,23 @@ async function post(path,body,signal){
   return {ok:res.ok&&!data?.error,status,data,msg:errText(data)};
 }
 const refParts=urls=>urls.map(u=>({type:'image_url',image_url:{url:u}}));
+/* Model GPT Image mengabaikan `resolution`; ukurannya harus dikirim sebagai size LEBARxTINGGI (kelipatan 16, rasio maks 3:1). */
+const isPixelSizeModel=m=>/(^|\/)gpt-image/i.test(m.id)||(!!m.params&&m.params.includes('size')&&!m.params.includes('resolution'));
+const TIER_EDGE={'1K':1024,'1.5K':1536,'2K':2048,'4K':3840},MAX_PX=3840*2160;
+function imgDims(url){return new Promise(r=>{const i=new Image();i.onload=()=>r({w:i.naturalWidth,h:i.naturalHeight});i.onerror=()=>r(null);i.src=url})}
+async function aspectWH(j){
+  if(j.aspect&&j.aspect!=='auto'){const [a,b]=j.aspect.split(':').map(Number);if(a&&b)return {w:a,h:b}}
+  if(j.refs.length){const d=await imgDims(j.refs[0]);if(d&&d.w&&d.h)return d}
+  return {w:1,h:1};
+}
+function pixelSize(tier,ar){
+  let r=ar.w/ar.h;r=Math.min(3,Math.max(1/3,r));
+  const edge=TIER_EDGE[tier]||1024;
+  let w=r>=1?edge:edge*r,h=r>=1?edge/r:edge;
+  if(w*h>MAX_PX){const k=Math.sqrt(MAX_PX/(w*h));w*=k;h*=k}
+  const f=v=>Math.max(16,Math.floor(v/16)*16);
+  return `${f(w)}x${f(h)}`;
+}
 async function inlineUrl(url,signal){
   if(!url.startsWith('http'))return url;
   try{const b=await (await fetch(url,{signal})).blob();return await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)})}catch{return url}
@@ -829,12 +846,14 @@ async function viaChat(j,m,signal,refsIn){
 }
 async function viaImages(j,m,signal,refsIn){
   const sp=m.params,known=!!sp&&(sp.includes('aspect_ratio')||sp.includes('resolution')||sp.includes('seed')),ok=p=>!known||sp.includes(p);
-  let useRefs=refsIn,minimal=false,triedRef=false;
-  for(let attempt=0;attempt<3;attempt++){
+  let useRefs=refsIn,minimal=false,triedRef=false,tier=j.size;
+  const pix=!!j.size&&isPixelSizeModel(m),ar=pix?await aspectWH(j):null;
+  for(let attempt=0;attempt<4;attempt++){
     const body={model:m.id,prompt:j.final};
+    if(pix&&tier){body.size=pixelSize(tier,ar);j.px=body.size}
     if(!minimal){
-      if(j.aspect!=='auto'&&ok('aspect_ratio'))body.aspect_ratio=j.aspect;
-      if(j.size&&ok('resolution'))body.resolution=j.size;
+      if(!body.size&&j.aspect!=='auto'&&ok('aspect_ratio'))body.aspect_ratio=j.aspect;
+      if(!body.size&&j.size&&ok('resolution'))body.resolution=j.size;
       if(j.seed!=null&&ok('seed'))body.seed=j.seed;
       if(j.quality&&ok('quality'))body.quality=j.quality;
       if(j.format&&ok('output_format'))body.output_format=j.format;
@@ -844,12 +863,14 @@ async function viaImages(j,m,signal,refsIn){
     if(!r.ok){
       if((r.status===404||/chat\/completions/i.test(r.msg))&&!/credit|key/i.test(r.msg)){const e=new Error(friendly(r.status,r.msg));e.switchApi=true;throw e}
       if(!triedRef&&useRefs.length>1&&SINGLE_REF.test(r.msg)){triedRef=true;useRefs=useRefs.slice(0,1);continue}
+      if(body.size&&r.status===400&&/size|dimension|pixel|resolution|width|height/i.test(r.msg)){const down={'4K':'2K','2K':'1.5K','1.5K':'1K'}[tier];if(down){tier=down;j.sizeNote=`ukuran diturunkan ke ${down}`;continue}}
       if(!minimal&&r.status===400&&Object.keys(body).length>2&&/param|support|invalid|unknown|field|not allowed|unrecognized/i.test(r.msg)){minimal=true;continue}
       throw new Error(friendly(r.status,r.msg));
     }
     const it=r.data.data?.[0];
     const url=it?.b64_json?`data:${it.media_type||'image/png'};base64,${it.b64_json}`:it?.url;
     if(!url)throw new Error('Model tidak mengembalikan gambar. Coba ubah prompt atau pilih model lain.');
+    if(minimal&&body.size===undefined)j.px=null;
     return {url:await inlineUrl(url,signal),text:'',cost:r.data.usage?.cost??null,api:'images'};
   }
 }
@@ -872,7 +893,7 @@ function jobCard(j){
   if(j.status==='pending')inner=`<div class="sk"><span class="spin"></span><span>${esc(shortName(j.model))}<br><span data-t="${j.id}">0</span> dtk</span></div>`;
   else if(j.status==='error')inner=`<div class="err"><p>${esc(j.error)}</p><button class="btn sm" type="button" data-act="retry" data-j="${j.id}">Coba lagi</button></div>`;
   else inner=`<img src="${j.rec.dataUrl}" alt="${esc(j.rec.prompt.slice(0,120))}" data-act="open" data-j="${j.id}"><div class="acts"><button type="button" data-act="dl" data-j="${j.id}" aria-label="Unduh"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button><button type="button" data-act="open" data-j="${j.id}" aria-label="Perbesar"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button></div>`;
-  const cap=j.status==='done'?`<span>${esc([(j.rec.dur/1000).toFixed(1)+' dtk',fmtCost(j.rec.cost)].filter(Boolean).join(' · '))}</span>`:'';
+  const cap=j.status==='done'?`<span>${esc([j.rec.dims,(j.rec.dur/1000).toFixed(1)+' dtk',fmtCost(j.rec.cost),j.rec.note].filter(Boolean).join(' · '))}</span>`:'';
   return `<figure class="card"><div class="frame" style="--ar:${ratioCss(j.aspect)}">${inner}</div><div class="cap"><b>${esc(shortName(j.model))}</b>${cap}</div></figure>`;
 }
 function renderResults(){
@@ -900,7 +921,7 @@ async function runJob(j){
   renderResults();
   try{
     const r=await requestImage(j,ctl.signal);
-    const rec={id:uid(),ts:Date.now(),prompt:j.prompt,final:j.final,neg:j.neg,styles:j.styles,model:j.model.id,modelName:j.model.name,aspect:j.aspect,size:j.size,quality:j.quality||'',seed:j.seed,dataUrl:r.url,mime:mimeOf(r.url),text:r.text,cost:r.cost,dur:Date.now()-j.t0,refs:j.refs.length};
+    const rec={id:uid(),ts:Date.now(),prompt:j.prompt,final:j.final,neg:j.neg,styles:j.styles,model:j.model.id,modelName:j.model.name,aspect:j.aspect,size:j.size,quality:j.quality||'',seed:j.seed,dataUrl:r.url,mime:mimeOf(r.url),text:r.text,cost:r.cost,dur:Date.now()-j.t0,refs:j.refs.length,dims:await (async()=>{const d=await imgDims(r.url);return d?`${d.w}×${d.h}`:''})(),note:j.sizeNote||''};
     j.rec=rec;j.status='done';
     gallery.unshift(rec);DB.put(rec);updateCount();
   }catch(e){
