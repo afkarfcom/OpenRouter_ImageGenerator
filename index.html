@@ -98,6 +98,10 @@ textarea:focus,input:focus,select:focus{border-color:var(--accent)}
 .thumb-ref{position:relative;width:54px;height:54px;border-radius:9px;overflow:hidden;border:1px solid var(--line)}
 .thumb-ref img{width:100%;height:100%;object-fit:cover;display:block}
 .thumb-ref button{position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;border:0;background:rgba(0,0,0,.65);color:#fff;font-size:12px;line-height:1;padding:0}
+.bulk{flex:1 1 100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:6px;max-height:236px;overflow:auto;padding:2px}
+.bulk .thumb-ref{width:auto;height:auto;aspect-ratio:1/1}
+.thumb-ref .no{position:absolute;left:3px;bottom:3px;font-size:10px;line-height:1;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:2px 4px;pointer-events:none}
+.oacts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
 .go{display:flex;flex-direction:column;gap:6px}
 .go .btn{padding:13px 16px;font-size:16px;border-radius:14px}
 .go small{color:var(--muted);text-align:center;font-size:12px}
@@ -136,6 +140,24 @@ textarea:focus,input:focus,select:focus{border-color:var(--accent)}
   </div>
   <div class="studio">
     <div class="panel" id="panel">
+      <div class="sec">
+        <div class="lbl">Mode <small>satu gambar, atau banyak gambar sekaligus</small></div>
+        <div class="seg" id="modeSeg" role="group" aria-label="Mode"><button type="button" data-mode="single" aria-pressed="true">Biasa</button><button type="button" data-mode="bulk" aria-pressed="false">Massal</button></div>
+      </div>
+
+      <div class="sec" id="bulkSec" hidden>
+        <div class="lbl">Gambar massal <small id="bulkCount">0 gambar</small></div>
+        <div class="drop" id="bulkDrop" tabindex="0" role="button" aria-label="Tambah gambar massal">
+          <div class="bulk" id="bulkGrid" hidden></div>
+          <span id="bulkHint">Tarik banyak gambar ke sini, tempel, atau klik untuk memilih (maks. 100)</span>
+        </div>
+        <input type="file" id="bulkFile" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" tabindex="-1" aria-hidden="true">
+        <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px">
+          <div class="note">Tiap gambar diproses sendiri dengan prompt, model, dan pengaturan yang sama.</div>
+          <button class="btn sm" id="bulkClear" type="button" hidden>Kosongkan</button>
+        </div>
+      </div>
+
       <div class="sec">
         <div class="lbl"><label for="prompt">Prompt</label><small id="pCount">0 karakter</small></div>
         <textarea id="prompt" placeholder="Contoh: keranjang rotan di teras bambu saat matahari pagi, foto produk, bidikan dekat" spellcheck="false"></textarea>
@@ -204,7 +226,7 @@ textarea:focus,input:focus,select:focus{border-color:var(--accent)}
       </div>
 
       <div class="sec">
-        <div class="lbl">Gambar referensi <small>untuk edit atau variasi</small></div>
+        <div class="lbl" id="refLbl">Gambar referensi <small>untuk edit atau variasi</small></div>
         <div class="drop" id="drop" tabindex="0" role="button" aria-label="Tambah gambar referensi">
           <span id="dropHint">Tarik gambar ke sini, tempel, atau klik untuk memilih (maks. 4)</span>
         </div>
@@ -219,7 +241,7 @@ textarea:focus,input:focus,select:focus{border-color:var(--accent)}
     </div>
 
     <div class="out">
-      <div class="out-head"><h2>Hasil</h2><span class="note" id="runStatus"></span></div>
+      <div class="out-head"><h2>Hasil</h2><div class="oacts"><span class="note" id="runStatus"></span><button class="btn sm" id="retryAll" type="button" hidden>Ulangi yang gagal</button><button class="btn sm" id="zipAll" type="button" hidden>Unduh semua (ZIP)</button></div></div>
       <div id="results" class="results"></div>
     </div>
   </div>
@@ -398,7 +420,7 @@ const Key={
   set(k,remember){this.clear();try{(remember?localStorage:sessionStorage).setItem('citra.key',k)}catch{}},
   clear(){try{localStorage.removeItem('citra.key');sessionStorage.removeItem('citra.key')}catch{}}
 };
-const defaults={models:['google/gemini-2.5-flash-image'],aspect:'1:1',size:'',n:1,styles:[],enhancer:'google/gemini-2.5-flash',remember:true,neg:'',quality:'',format:'',apiMap:{},confirmOver:0.5,manual:{}};
+const defaults={models:['google/gemini-2.5-flash-image'],aspect:'1:1',size:'',n:1,styles:[],enhancer:'google/gemini-2.5-flash',remember:true,neg:'',quality:'',format:'',apiMap:{},confirmOver:0.5,manual:{},mode:'single'};
 const prefs=Object.assign({},defaults,store.get('prefs',{}));
 const savePrefs=()=>store.set('prefs',prefs);
 
@@ -466,12 +488,13 @@ function toast(msg,actLabel,fn){
 }
 const dataUrlToBlob=u=>{const [h,b]=u.split(',');const mime=(h.match(/^data:([^;,]+)/)||[])[1]||'image/png';const bin=atob(b);const a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return new Blob([a],{type:mime})};
 const mimeOf=u=>(String(u).match(/^data:([^;,]+)/)||[])[1]||'image/png';
+const cleanName=n=>String(n).replace(/\.[a-z0-9]{2,5}$/i,'').replace(/[\\/:*?"<>|\s]+/g,'_').replace(/^_+|_+$/g,'')||'gambar';
 function download(rec){
   let href=rec.dataUrl,rev=null;
   if(rec.dataUrl.startsWith('data:')){rev=URL.createObjectURL(dataUrlToBlob(rec.dataUrl));href=rev}
   const ext=(rec.mime||'image/png').split('/')[1].replace('jpeg','jpg').replace('+xml','');
   const slug=shortName({name:rec.modelName||rec.model}).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,30);
-  const a=document.createElement('a');a.href=href;a.download=`citra-${slug}-${rec.id.slice(0,6)}.${ext}`;document.body.appendChild(a);a.click();a.remove();
+  const a=document.createElement('a');a.href=href;const sb=rec.srcName?cleanName(rec.srcName).slice(0,40)+'-':'';a.download=`${sb?sb:'citra-'}${slug}-${rec.id.slice(0,6)}.${ext}`;document.body.appendChild(a);a.click();a.remove();
   if(rev)setTimeout(()=>URL.revokeObjectURL(rev),4000);
 }
 const fmtCost=c=>c==null?'':'$'+(c<0.01?c.toFixed(4):c.toFixed(3));
@@ -563,17 +586,18 @@ function tokLabel(m){
   if(rt&&rt.eps)rt.eps.forEach(ent=>ent.forEach(x=>{if(x.u==='token'&&typeof x.c==='number'&&!/input/.test(x.b)&&(t==null||x.c<t))t=x.c}));
   return t!=null?`token $${+(t*1e6).toFixed(2)}/jt · atur harga`:'atur harga';
 }
+const srcCount=()=>prefs.mode==='bulk'?bulk.length:1;
 function estimate(){
-  let lo=0,hi=0;const unknown=[],srcs=new Set();
+  let lo=0,hi=0;const sc=Math.max(1,srcCount());const unknown=[],srcs=new Set();
   prefs.models.forEach(id=>{
     const m=modelOf(id),p=perImage(m);
-    if(p){lo+=p.lo*prefs.n;hi+=p.hi*prefs.n;srcs.add(p.src)}else unknown.push(shortName(m));
+    if(p){lo+=p.lo*prefs.n*sc;hi+=p.hi*prefs.n*sc;srcs.add(p.src)}else unknown.push(shortName(m));
   });
   return {lo,hi,unknown,srcs,known:prefs.models.length-unknown.length};
 }
 function renderModelChips(noFetch){
   const box=$('#modelChips');
-  if(typeof refs!=='undefined'){const {cap,who}=refCap();if(refs.length>cap){refs=refs.slice(0,cap);renderRefs();toast(`${shortName(who)} hanya menerima ${cap} gambar referensi. Sisanya dibuang.`)}else renderRefs()}
+  if(typeof refs!=='undefined'){const rc=refCap();if(refs.length>rc.cap){refs=refs.slice(0,rc.cap);renderRefs();toast(capMsg(rc)+' Sisanya dibuang.')}else renderRefs()}
   box.innerHTML=prefs.models.map(id=>{
     const m=modelOf(id),p=perImage(m);
     return `<div class="mchip"><b title="${esc(m.id)}">${esc(shortName(m))}</b><button type="button" class="pp" data-setprice="${esc(id)}" title="Klik untuk mengatur harga sendiri">${p?(p.src==='manual'?'':'≈ ')+fmtRange(p.lo,p.hi)+'/gambar':tokLabel(m)}</button><button type="button" data-rm="${esc(id)}" aria-label="Hapus ${esc(shortName(m))}">&times;</button></div>`;
@@ -582,8 +606,9 @@ function renderModelChips(noFetch){
   if(!noFetch)ensureRates();
 }
 function updateGo(){
-  const total=prefs.models.length*prefs.n;
-  $('#goHint').textContent=busy?'Sedang membuat…':`${prefs.models.length} model × ${prefs.n} = ${total} gambar · Ctrl + Enter`;
+  const bk=prefs.mode==='bulk',sc=srcCount(),total=prefs.models.length*prefs.n*sc;
+  $('#goBtn').textContent=busy?'Hentikan':(bk&&total>0?`Buat ${total} gambar`:'Buat gambar');
+  $('#goHint').textContent=busy?'Sedang membuat…':bk?(sc?`${sc} gambar × ${prefs.models.length} model × ${prefs.n} = ${total} hasil · Ctrl + Enter`:'Tambahkan gambar massal dulu'):`${prefs.models.length} model × ${prefs.n} = ${total} gambar · Ctrl + Enter`;
   const e=estimate(),box=$('#est');
   if(!prefs.models.length){box.hidden=true;return}
   box.hidden=false;
@@ -636,7 +661,13 @@ document.addEventListener('keydown',e=>{
 
 /* ---------- gambar referensi ---------- */
 let refs=[];
-function refCap(){let cap=4,who=null;prefs.models.forEach(id=>{const m=modelOf(id),l=refLimit(m);if(l<cap){cap=l;who=m}});return {cap,who}}
+function refCap(){let cap=4,who=null;prefs.models.forEach(id=>{const m=modelOf(id),l=refLimit(m);if(l<cap){cap=l;who=m}});if(prefs.mode==='bulk')cap=Math.max(0,cap-1);return {cap,who}}
+function capMsg({cap,who}){
+  const bk=prefs.mode==='bulk';
+  if(cap===0)return `${who?shortName(who):'Model ini'} hanya menerima 1 gambar, jadi referensi tetap tidak bisa dipakai di mode massal.`;
+  if(bk)return `${who?shortName(who):'Model'} menerima ${cap+1} gambar per permintaan, jadi referensi tetap maksimal ${cap}.`;
+  return who?`${shortName(who)} hanya menerima ${cap} gambar referensi.`:`Maksimal ${cap} gambar referensi.`;
+}
 async function fileToRef(file){
   let src,w,h;
   try{
@@ -655,20 +686,20 @@ async function fileToRef(file){
 async function addRefs(files){
   for(const f of files){
     if(!f.type.startsWith('image/'))continue;
-    {const {cap,who}=refCap();if(refs.length>=cap){toast(who?`${shortName(who)} hanya menerima ${cap} gambar referensi.`:'Maksimal 4 gambar referensi.');break}}
+    {const rc=refCap();if(refs.length>=rc.cap){toast(capMsg(rc));break}}
     try{refs.push(await fileToRef(f))}catch(e){toast(e.message)}
   }
   renderRefs();
 }
 async function addRefFromUrl(u){
-  {const {cap,who}=refCap();if(refs.length>=cap){toast(who?`${shortName(who)} hanya menerima ${cap} gambar referensi.`:'Maksimal 4 gambar referensi.');return}}
+  {const rc=refCap();if(refs.length>=rc.cap){toast(capMsg(rc));return}}
   try{refs.push(await fileToRef(dataUrlToBlob(u)))}catch{toast('Gambar tidak bisa dipakai sebagai referensi.');return}
   renderRefs();
 }
 function renderRefs(){
   const d=$('#drop');
   d.innerHTML=refs.map((r,i)=>`<div class="thumb-ref"><img src="${r}" alt="Referensi ${i+1}"><button type="button" data-rmref="${i}" aria-label="Hapus referensi ${i+1}">&times;</button></div>`).join('')+
-    `<span>${refs.length>=refCap().cap?'Batas referensi tercapai':refs.length?'Tambah lagi':`Tarik gambar ke sini, tempel, atau klik untuk memilih (maks. ${refCap().cap})`}</span>`;
+    `<span>${(()=>{const c=refCap().cap;return c===0?'Tidak tersedia: model terpilih hanya menerima 1 gambar':refs.length>=c?'Batas referensi tercapai':refs.length?'Tambah lagi':`Tarik gambar ke sini, tempel, atau klik untuk memilih (maks. ${c})`})()}</span>`;
 }
 $('#drop').onclick=e=>{const b=e.target.closest('[data-rmref]');if(b){refs.splice(+b.dataset.rmref,1);renderRefs();return}$('#file').click()};
 $('#drop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#file').click()}};
@@ -678,8 +709,52 @@ $('#file').onchange=e=>{addRefs([...e.target.files]);e.target.value=''};
 $('#drop').addEventListener('drop',e=>addRefs([...e.dataTransfer.files]));
 document.addEventListener('paste',e=>{
   const fs=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));
-  if(fs.length&&!$('#v-buat').hidden){e.preventDefault();addRefs(fs)}
+  if(fs.length&&!$('#v-buat').hidden){e.preventDefault();(prefs.mode==='bulk'?addBulk:addRefs)(fs)}
 });
+
+/* ---------- mode massal ---------- */
+let bulk=[];const BULK_MAX=100;
+const natSort=(a,b)=>String(a.name).localeCompare(String(b.name),undefined,{numeric:true,sensitivity:'base'});
+async function addBulk(files){
+  const list=[...files].filter(f=>f.type.startsWith('image/')).sort(natSort);
+  if(!list.length)return;
+  let added=0,skipped=0,bad=0;
+  for(const f of list){
+    if(bulk.length>=BULK_MAX){skipped++;continue}
+    try{
+      const nm=(!f.name||/^image\.(png|jpe?g|webp)$/i.test(f.name))?`gambar-${bulk.length+1}`:f.name;
+      bulk.push({id:uid(),name:nm,url:await fileToRef(f)});added++;
+    }catch{bad++}
+    if(list.length>3){$('#bulkCount').textContent=`Memproses ${added+bad+skipped}/${list.length}…`;await new Promise(r=>setTimeout(r))}
+  }
+  renderBulk();renderModelChips(true);
+  if(skipped)toast(`Maksimal ${BULK_MAX} gambar. ${skipped} gambar dilewati.`);
+  else if(bad)toast(`${bad} gambar tidak bisa dibaca dan dilewati.`);
+}
+function renderBulk(){
+  const g=$('#bulkGrid'),n=bulk.length;
+  g.hidden=!n;
+  g.innerHTML=bulk.map((b,i)=>`<div class="thumb-ref" title="${esc(b.name)}"><img src="${b.url}" alt="${esc(b.name)}"><span class="no">${i+1}</span><button type="button" data-rmbulk="${i}" aria-label="Hapus ${esc(b.name)}">&times;</button></div>`).join('');
+  $('#bulkCount').textContent=n?`${n} gambar`:'0 gambar';
+  $('#bulkHint').textContent=n>=BULK_MAX?'Batas 100 gambar tercapai':n?'Tambah lagi':`Tarik banyak gambar ke sini, tempel, atau klik untuk memilih (maks. ${BULK_MAX})`;
+  $('#bulkClear').hidden=!n;
+  updateGo();
+}
+function applyMode(){
+  const b=prefs.mode==='bulk';
+  $$('#modeSeg [data-mode]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.mode===(b?'bulk':'single'))));
+  $('#bulkSec').hidden=!b;
+  $('#refLbl').innerHTML=b?'Referensi tetap <small>opsional, ikut ke semua gambar</small>':'Gambar referensi <small>untuk edit atau variasi</small>';
+  renderModelChips(true);
+}
+$('#modeSeg').onclick=e=>{const x=e.target.closest('[data-mode]');if(!x||prefs.mode===x.dataset.mode)return;prefs.mode=x.dataset.mode;savePrefs();applyMode()};
+$('#bulkDrop').onclick=e=>{const b=e.target.closest('[data-rmbulk]');if(b){bulk.splice(+b.dataset.rmbulk,1);renderBulk();renderModelChips(true);return}$('#bulkFile').click()};
+$('#bulkDrop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#bulkFile').click()}};
+$('#bulkFile').onchange=e=>{addBulk([...e.target.files]);e.target.value=''};
+['dragenter','dragover'].forEach(t=>$('#bulkDrop').addEventListener(t,e=>{e.preventDefault();$('#bulkDrop').classList.add('over')}));
+['dragleave','drop'].forEach(t=>$('#bulkDrop').addEventListener(t,e=>{e.preventDefault();$('#bulkDrop').classList.remove('over')}));
+$('#bulkDrop').addEventListener('drop',e=>addBulk([...e.dataTransfer.files]));
+$('#bulkClear').onclick=()=>{bulk=[];renderBulk();renderModelChips(true)};
 
 /* ---------- pemilih model ---------- */
 function openModels(){$('#modelModal').hidden=false;$('#mSearch').value='';renderModelList();$('#mSearch').focus()}
@@ -799,23 +874,6 @@ async function post(path,body,signal){
   return {ok:res.ok&&!data?.error,status,data,msg:errText(data)};
 }
 const refParts=urls=>urls.map(u=>({type:'image_url',image_url:{url:u}}));
-/* Model GPT Image mengabaikan `resolution`; ukurannya harus dikirim sebagai size LEBARxTINGGI (kelipatan 16, rasio maks 3:1). */
-const isPixelSizeModel=m=>/(^|\/)gpt-image/i.test(m.id)||(!!m.params&&m.params.includes('size')&&!m.params.includes('resolution'));
-const TIER_EDGE={'1K':1024,'1.5K':1536,'2K':2048,'4K':3840},MAX_PX=3840*2160;
-function imgDims(url){return new Promise(r=>{const i=new Image();i.onload=()=>r({w:i.naturalWidth,h:i.naturalHeight});i.onerror=()=>r(null);i.src=url})}
-async function aspectWH(j){
-  if(j.aspect&&j.aspect!=='auto'){const [a,b]=j.aspect.split(':').map(Number);if(a&&b)return {w:a,h:b}}
-  if(j.refs.length){const d=await imgDims(j.refs[0]);if(d&&d.w&&d.h)return d}
-  return {w:1,h:1};
-}
-function pixelSize(tier,ar){
-  let r=ar.w/ar.h;r=Math.min(3,Math.max(1/3,r));
-  const edge=TIER_EDGE[tier]||1024;
-  let w=r>=1?edge:edge*r,h=r>=1?edge/r:edge;
-  if(w*h>MAX_PX){const k=Math.sqrt(MAX_PX/(w*h));w*=k;h*=k}
-  const f=v=>Math.max(16,Math.floor(v/16)*16);
-  return `${f(w)}x${f(h)}`;
-}
 async function inlineUrl(url,signal){
   if(!url.startsWith('http'))return url;
   try{const b=await (await fetch(url,{signal})).blob();return await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)})}catch{return url}
@@ -846,14 +904,12 @@ async function viaChat(j,m,signal,refsIn){
 }
 async function viaImages(j,m,signal,refsIn){
   const sp=m.params,known=!!sp&&(sp.includes('aspect_ratio')||sp.includes('resolution')||sp.includes('seed')),ok=p=>!known||sp.includes(p);
-  let useRefs=refsIn,minimal=false,triedRef=false,tier=j.size;
-  const pix=!!j.size&&isPixelSizeModel(m),ar=pix?await aspectWH(j):null;
-  for(let attempt=0;attempt<4;attempt++){
+  let useRefs=refsIn,minimal=false,triedRef=false;
+  for(let attempt=0;attempt<3;attempt++){
     const body={model:m.id,prompt:j.final};
-    if(pix&&tier){body.size=pixelSize(tier,ar);j.px=body.size}
     if(!minimal){
-      if(!body.size&&j.aspect!=='auto'&&ok('aspect_ratio'))body.aspect_ratio=j.aspect;
-      if(!body.size&&j.size&&ok('resolution'))body.resolution=j.size;
+      if(j.aspect!=='auto'&&ok('aspect_ratio'))body.aspect_ratio=j.aspect;
+      if(j.size&&ok('resolution'))body.resolution=j.size;
       if(j.seed!=null&&ok('seed'))body.seed=j.seed;
       if(j.quality&&ok('quality'))body.quality=j.quality;
       if(j.format&&ok('output_format'))body.output_format=j.format;
@@ -863,14 +919,12 @@ async function viaImages(j,m,signal,refsIn){
     if(!r.ok){
       if((r.status===404||/chat\/completions/i.test(r.msg))&&!/credit|key/i.test(r.msg)){const e=new Error(friendly(r.status,r.msg));e.switchApi=true;throw e}
       if(!triedRef&&useRefs.length>1&&SINGLE_REF.test(r.msg)){triedRef=true;useRefs=useRefs.slice(0,1);continue}
-      if(body.size&&r.status===400&&/size|dimension|pixel|resolution|width|height/i.test(r.msg)){const down={'4K':'2K','2K':'1.5K','1.5K':'1K'}[tier];if(down){tier=down;j.sizeNote=`ukuran diturunkan ke ${down}`;continue}}
       if(!minimal&&r.status===400&&Object.keys(body).length>2&&/param|support|invalid|unknown|field|not allowed|unrecognized/i.test(r.msg)){minimal=true;continue}
       throw new Error(friendly(r.status,r.msg));
     }
     const it=r.data.data?.[0];
     const url=it?.b64_json?`data:${it.media_type||'image/png'};base64,${it.b64_json}`:it?.url;
     if(!url)throw new Error('Model tidak mengembalikan gambar. Coba ubah prompt atau pilih model lain.');
-    if(minimal&&body.size===undefined)j.px=null;
     return {url:await inlineUrl(url,signal),text:'',cost:r.data.usage?.cost??null,api:'images'};
   }
 }
@@ -892,43 +946,67 @@ function jobCard(j){
   let inner;
   if(j.status==='pending')inner=`<div class="sk"><span class="spin"></span><span>${esc(shortName(j.model))}<br><span data-t="${j.id}">0</span> dtk</span></div>`;
   else if(j.status==='error')inner=`<div class="err"><p>${esc(j.error)}</p><button class="btn sm" type="button" data-act="retry" data-j="${j.id}">Coba lagi</button></div>`;
-  else inner=`<img src="${j.rec.dataUrl}" alt="${esc(j.rec.prompt.slice(0,120))}" data-act="open" data-j="${j.id}"><div class="acts"><button type="button" data-act="dl" data-j="${j.id}" aria-label="Unduh"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button><button type="button" data-act="open" data-j="${j.id}" aria-label="Perbesar"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button></div>`;
-  const cap=j.status==='done'?`<span>${esc([j.rec.dims,(j.rec.dur/1000).toFixed(1)+' dtk',fmtCost(j.rec.cost),j.rec.note].filter(Boolean).join(' · '))}</span>`:'';
-  return `<figure class="card"><div class="frame" style="--ar:${ratioCss(j.aspect)}">${inner}</div><div class="cap"><b>${esc(shortName(j.model))}</b>${cap}</div></figure>`;
+  else inner=`<img decoding="async" src="${j.rec.dataUrl}" alt="${esc(j.rec.prompt.slice(0,120))}" data-act="open" data-j="${j.id}"><div class="acts"><button type="button" data-act="dl" data-j="${j.id}" aria-label="Unduh"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button><button type="button" data-act="open" data-j="${j.id}" aria-label="Perbesar"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg></button></div>`;
+  const cap=j.status==='done'?`<span>${esc([(j.rec.dur/1000).toFixed(1)+' dtk',fmtCost(j.rec.cost)].filter(Boolean).join(' · '))}</span>`:'';
+  const title=j.srcName?`${j.srcName} · ${shortName(j.model)}`:shortName(j.model);
+  return `<figure class="card" data-card="${j.id}"><div class="frame" style="--ar:${ratioCss(j.aspect)}">${inner}</div><div class="cap"><b title="${esc(title)}" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(title)}</b>${cap}</div></figure>`;
+}
+function renderStatus(){
+  const rs=$('#runStatus'),zip=$('#zipAll'),rt=$('#retryAll');
+  if(!jobs.length){rs.textContent='';zip.hidden=true;rt.hidden=true;return}
+  const done=jobs.filter(j=>j.status!=='pending').length,ok=jobs.filter(j=>j.status==='done').length,bad=jobs.filter(j=>j.status==='error').length;
+  rs.textContent=busy?`${done} dari ${jobs.length} selesai`:`${ok} berhasil${bad?`, ${bad} gagal`:''}`;
+  zip.hidden=busy||!ok;rt.hidden=busy||!bad;
+}
+function renderJob(j){
+  const el=$(`[data-card="${j.id}"]`);
+  if(el)el.outerHTML=jobCard(j);else renderResults();
+  renderStatus();
 }
 function renderResults(){
   const box=$('#results');
   if(!jobs.length){
     box.innerHTML=`<div class="empty" style="grid-column:1/-1"><div class="big">Tulis ide, lalu buat gambar</div>Pilih satu atau beberapa model untuk membandingkan hasilnya berdampingan.</div>`;
-    $('#runStatus').textContent='';return;
+    renderStatus();return;
   }
   box.innerHTML=jobs.map(jobCard).join('');
-  const done=jobs.filter(j=>j.status!=='pending').length;
-  $('#runStatus').textContent=busy?`${done} dari ${jobs.length} selesai`:`${jobs.filter(j=>j.status==='done').length} berhasil${jobs.some(j=>j.status==='error')?`, ${jobs.filter(j=>j.status==='error').length} gagal`:''}`;
+  renderStatus();
 }
 function setBusy(b){
   busy=b;const g=$('#goBtn');
-  g.textContent=b?'Hentikan':'Buat gambar';g.classList.toggle('primary',!b);g.classList.toggle('danger',b);
+  g.classList.toggle('primary',!b);g.classList.toggle('danger',b);
   updateGo();
   clearInterval(tick);
   if(b)tick=setInterval(()=>{jobs.forEach(j=>{if(j.status==='pending'){const el=$(`[data-t="${j.id}"]`);if(el)el.textContent=Math.floor((Date.now()-j.t0)/1000)}})},500);
 }
 async function runJob(j){
-  j.status='pending';j.error='';j.t0=Date.now();
+  if(master?.signal.aborted){j.status='error';j.error='Dihentikan.';renderJob(j);return}
+  j.status='pending';j.error='';j.t0=Date.now();j.timedOut=false;
   const ctl=new AbortController();j.ctl=ctl;
   const onAbort=()=>ctl.abort();master?.signal.addEventListener('abort',onAbort);
   const to=setTimeout(()=>{j.timedOut=true;ctl.abort()},240000);
-  renderResults();
+  renderJob(j);
   try{
-    const r=await requestImage(j,ctl.signal);
-    const rec={id:uid(),ts:Date.now(),prompt:j.prompt,final:j.final,neg:j.neg,styles:j.styles,model:j.model.id,modelName:j.model.name,aspect:j.aspect,size:j.size,quality:j.quality||'',seed:j.seed,dataUrl:r.url,mime:mimeOf(r.url),text:r.text,cost:r.cost,dur:Date.now()-j.t0,refs:j.refs.length,dims:await (async()=>{const d=await imgDims(r.url);return d?`${d.w}×${d.h}`:''})(),note:j.sizeNote||''};
+    let r;
+    for(let a=0;;a++){
+      try{r=await requestImage(j,ctl.signal);break}
+      catch(e){
+        if(a<2&&e.name!=='AbortError'&&/^Terlalu banyak permintaan/.test(e.message)){
+          await new Promise(res=>setTimeout(res,4000*(a+1)));
+          if(ctl.signal.aborted)throw new DOMException('Aborted','AbortError');
+          continue;
+        }
+        throw e;
+      }
+    }
+    const rec={id:uid(),ts:Date.now(),prompt:j.prompt,final:j.final,neg:j.neg,styles:j.styles,model:j.model.id,modelName:j.model.name,aspect:j.aspect,size:j.size,quality:j.quality||'',seed:j.seed,dataUrl:r.url,mime:mimeOf(r.url),text:r.text,cost:r.cost,dur:Date.now()-j.t0,refs:j.refs.length,srcName:j.srcName||''};
     j.rec=rec;j.status='done';
     gallery.unshift(rec);DB.put(rec);updateCount();
   }catch(e){
     j.status='error';
     j.error=e.name==='AbortError'?(j.timedOut?'Waktu habis setelah 4 menit. Coba lagi.':'Dihentikan.'):e.message;
   }finally{clearTimeout(to);master?.signal.removeEventListener('abort',onAbort)}
-  renderResults();
+  renderJob(j);
 }
 async function pool(list,limit){
   let i=0;const w=async()=>{while(i<list.length){const j=list[i++];await runJob(j)}};
@@ -940,18 +1018,28 @@ async function generate(){
   const prompt=$('#prompt').value.trim();
   if(!prompt){toast('Tulis prompt dulu.');$('#prompt').focus();return}
   if(!prefs.models.length){toast('Pilih minimal satu model.');openModels();return}
-  {const e=estimate();if(prefs.confirmOver>0&&e.known&&e.hi>=prefs.confirmOver&&!confirm(`Perkiraan biaya ${e.unknown.length?'≥ ':'sekitar '}${fmtRange(e.lo,e.hi)}. Lanjutkan membuat gambar?`))return}
-  const noRef=prefs.models.map(modelOf).filter(m=>refs.length&&m.inp&&!m.inp.includes('image'));
-  const capped=prefs.models.map(modelOf).filter(m=>refs.length>refLimit(m));
+  const bulkOn=prefs.mode==='bulk';
+  if(bulkOn&&!bulk.length){toast('Tambahkan gambar massal dulu.');$('#bulkDrop').focus();return}
+  if(bulkOn){const bad=prefs.models.map(modelOf).find(m=>m.inp&&!m.inp.includes('image'));if(bad){toast(`${shortName(bad)} tidak menerima gambar masukan. Hapus model itu untuk memakai mode massal.`);return}}
+  {
+    const e=estimate(),nJ=prefs.models.length*prefs.n*srcCount();
+    const costly=prefs.confirmOver>0&&e.known&&e.hi>=prefs.confirmOver;
+    if(costly||(bulkOn&&nJ>=10)){
+      const c=e.known?`Perkiraan biaya ${e.unknown.length?'≥ ':'sekitar '}${fmtRange(e.lo,e.hi)}. `:'Biaya belum diketahui. ';
+      if(!confirm(`${nJ>1?nJ+' gambar akan dibuat. ':''}${c}Lanjutkan?`))return;
+    }
+  }
+  const noRef=bulkOn?[]:prefs.models.map(modelOf).filter(m=>refs.length&&m.inp&&!m.inp.includes('image'));
+  const capped=bulkOn?[]:prefs.models.map(modelOf).filter(m=>refs.length>refLimit(m));
   if(noRef.length)toast(`${shortName(noRef[0])} tidak menerima gambar referensi.`);
   else if(capped.length)toast(`${shortName(capped[0])} hanya memakai 1 gambar referensi, yaitu yang pertama.`);
   const seedRaw=$('#seed').value.trim();const seed0=seedRaw===''?null:Math.abs(parseInt(seedRaw,10))||0;
   const final=composePrompt();
   jobs=[];
-  prefs.models.forEach(id=>{
+  (bulkOn?bulk:[null]).forEach(s=>prefs.models.forEach(id=>{
     const m=modelOf(id);
-    for(let i=0;i<prefs.n;i++)jobs.push({id:uid(),model:m,i,prompt,final,neg:prefs.neg.trim(),styles:[...prefs.styles],aspect:prefs.aspect,size:prefs.size,quality:prefs.quality,format:prefs.format,seed:seed0==null?null:seed0+i,refs:refs.slice(0,refLimit(m)),status:'pending',t0:Date.now()});
-  });
+    for(let i=0;i<prefs.n;i++)jobs.push({id:uid(),model:m,i,prompt,final,neg:prefs.neg.trim(),styles:[...prefs.styles],aspect:prefs.aspect,size:prefs.size,quality:prefs.quality,format:prefs.format,seed:seed0==null?null:seed0+i,refs:(s?[s.url,...refs]:refs).slice(0,refLimit(m)),srcName:s?s.name:'',status:'pending',t0:Date.now()});
+  }));
   master=new AbortController();setBusy(true);renderResults();
   if(window.innerWidth<=980)$('#results').scrollIntoView({behavior:'smooth',block:'start'});
   await pool(jobs,4);
@@ -963,7 +1051,56 @@ $('#results').onclick=e=>{
   const j=jobs.find(x=>x.id===b.dataset.j);if(!j)return;
   if(b.dataset.act==='dl')download(j.rec);
   else if(b.dataset.act==='open'){const done=jobs.filter(x=>x.status==='done').map(x=>x.rec);openViewer(done,done.indexOf(j.rec))}
-  else if(b.dataset.act==='retry'){if(busy){toast('Tunggu proses selesai dulu.');return}master=new AbortController();setBusy(true);runJob(j).then(()=>{setBusy(false);master=null;renderResults()})}
+  else if(b.dataset.act==='retry'){if(busy){toast('Tunggu proses selesai dulu.');return}master=new AbortController();setBusy(true);renderStatus();runJob(j).then(()=>{setBusy(false);master=null;renderStatus()})}
+};
+$('#retryAll').onclick=async()=>{
+  if(busy)return;
+  const failed=jobs.filter(j=>j.status==='error');if(!failed.length)return;
+  master=new AbortController();setBusy(true);
+  failed.forEach(j=>{j.status='pending';j.t0=Date.now()});
+  renderResults();
+  await pool(failed,4);
+  setBusy(false);renderResults();master=null;
+};
+
+/* ---------- unduh semua (ZIP) ---------- */
+const crcT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcT[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}
+function makeZip(files){
+  const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  const d=new Date(),dt=(((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate())&0xFFFF,tm=((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1))&0xFFFF;
+  files.forEach(f=>{
+    const nm=enc.encode(f.name),crc=crc32(f.data),sz=f.data.length;
+    const lh=new DataView(new ArrayBuffer(30));
+    lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(10,tm,true);lh.setUint16(12,dt,true);lh.setUint32(14,crc,true);lh.setUint32(18,sz,true);lh.setUint32(22,sz,true);lh.setUint16(26,nm.length,true);
+    parts.push(new Uint8Array(lh.buffer),nm,f.data);
+    const ch=new DataView(new ArrayBuffer(46));
+    ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(12,tm,true);ch.setUint16(14,dt,true);ch.setUint32(16,crc,true);ch.setUint32(20,sz,true);ch.setUint32(24,sz,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,off,true);
+    cen.push(new Uint8Array(ch.buffer),nm);
+    off+=30+nm.length+sz;
+  });
+  const cl=cen.reduce((s,x)=>s+x.length,0),e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cl,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,new Uint8Array(e.buffer)],{type:'application/zip'});
+}
+$('#zipAll').onclick=async()=>{
+  const done=jobs.filter(j=>j.status==='done');if(!done.length)return;
+  const btn=$('#zipAll');btn.disabled=true;const old=btn.textContent;btn.textContent='Menyiapkan…';
+  try{
+    const used=new Set(),files=[];
+    for(const j of done){
+      const r=j.rec,ext=(r.mime||'image/png').split('/')[1].replace('jpeg','jpg').replace('+xml','');
+      const slug=shortName({name:r.modelName||r.model}).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,30);
+      const base=(r.srcName?cleanName(r.srcName).slice(0,60):'citra')+(prefs.models.length>1||!r.srcName?'-'+slug:'')+(prefs.n>1?'-'+(j.i+1):'');
+      let nm=`${base}.${ext}`,k=2;while(used.has(nm.toLowerCase()))nm=`${base}-${k++}.${ext}`;
+      used.add(nm.toLowerCase());
+      files.push({name:nm,data:new Uint8Array(await dataUrlToBlob(r.dataUrl).arrayBuffer())});
+    }
+    const blob=makeZip(files),u=URL.createObjectURL(blob),a=document.createElement('a'),t=new Date(),p=n=>String(n).padStart(2,'0');
+    a.href=u;a.download=`citra-${t.getFullYear()}${p(t.getMonth()+1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}.zip`;
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),8000);
+  }catch(e){toast('Gagal membuat ZIP: '+e.message)}
+  btn.disabled=false;btn.textContent=old;
 };
 
 /* ---------- pratinjau ---------- */
@@ -979,6 +1116,7 @@ function showViewer(){
     <div class="pr">${esc(r.prompt)}</div>
     <dl class="meta">
       <dt>Dibuat</dt><dd>${esc(fmtTime(r.ts))}</dd>
+      ${r.srcName?`<dt>Sumber</dt><dd>${esc(r.srcName)}</dd>`:''}
       <dt>Ukuran</dt><dd id="vdim">…</dd>
       <dt>Rasio</dt><dd>${esc(r.aspect==='auto'?'Otomatis':r.aspect)}${r.size?' · '+esc(r.size):''}</dd>
       ${r.styles?.length?`<dt>Gaya</dt><dd>${esc(r.styles.join(', '))}</dd>`:''}
@@ -1087,7 +1225,7 @@ function renderData(){
 /* ---------- mulai ---------- */
 function syncControls(){
   $('#size').value=prefs.size;$('#quality').value=prefs.quality||'';$('#format').value=prefs.format||'';$('#neg').value=prefs.neg;$('#enhancer').value=prefs.enhancer;$('#confirmOver').value=prefs.confirmOver;$('#remember').checked=prefs.remember;
-  renderStyles();renderRatios();renderN();renderModelChips();
+  renderStyles();renderRatios();renderN();applyMode();renderBulk();
 }
 async function init(){
   syncControls();renderRefs();renderResults();
